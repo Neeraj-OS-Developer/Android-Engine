@@ -17,6 +17,8 @@
 
 package com.tom.rv2ide.plugins.conf
 
+import com.android.build.api.dsl.ApplicationExtension
+import com.android.build.api.dsl.LibraryExtension
 import com.android.build.api.variant.AndroidComponentsExtension
 import com.android.build.api.variant.ApplicationAndroidComponentsExtension
 import com.android.build.api.variant.FilterConfiguration
@@ -38,7 +40,7 @@ import org.gradle.api.provider.Provider
  * For example, if the base version code of the IDE is 270 (for v2.7.0), then for arm64-v8a flavor,
  * the version code will be `100 * 270 + 1` i.e. `27001`
  */
-internal val flavorsAbis = mapOf("arm64-v8a" to 0, "armeabi-v7a" to 0)
+internal val flavorsAbis = mapOf("arm64-v8a" to 0, "armeabi-v7a" to 1)
 
 fun Project.configureAndroidModule(coreLibDesugDep: Provider<MinimalExternalModuleDependency>) {
   val isAppModule = plugins.hasPlugin("com.android.application")
@@ -59,36 +61,13 @@ fun Project.configureAndroidModule(coreLibDesugDep: Provider<MinimalExternalModu
     androidJar.copyTo(frameworkStubsJar)
   }
 
-  extensions.getByType(BaseExtension::class.java).apply {
-    lintOptions { isCheckDependencies = true }
+  if (isAppModule) {
+    extensions.getByType(ApplicationExtension::class.java).configureLintAndPackaging()
+  } else {
+    extensions.getByType(LibraryExtension::class.java).configureLintAndPackaging()
+  }
 
-    packagingOptions {
-      resources {
-        excludes.addAll(
-            arrayOf(
-                "META-INF/CHANGES",
-                "META-INF/README.md",
-            )
-        )
-        pickFirsts.addAll(
-            arrayOf(
-                "META-INF/eclipse.inf",
-                "META-INF/LICENSE.md",
-                "META-INF/AL2.0",
-                "META-INF/LGPL2.1",
-                "META-INF/INDEX.LIST",
-                "about_files/LICENSE-2.0.txt",
-                "plugin.xml",
-                "plugin.properties",
-                "about.mappings",
-                "about.properties",
-                "about.ini",
-                "modeling32.png",
-            )
-        )
-      }
-    }
-
+  extensions.getByType(BaseExtension::class.java).run {
     compileSdkVersion(BuildConfig.compileSdk)
     buildToolsVersion = BuildConfig.buildToolsVersion
 
@@ -184,6 +163,68 @@ fun Project.configureAndroidModule(coreLibDesugDep: Provider<MinimalExternalModu
   }
 }
 
+private fun ApplicationExtension.configureLintAndPackaging() {
+  lint { checkDependencies = true }
+
+  packaging {
+    resources {
+      excludes.addAll(
+          arrayOf(
+              "META-INF/CHANGES",
+              "META-INF/README.md",
+          )
+      )
+      pickFirsts.addAll(
+          arrayOf(
+              "META-INF/eclipse.inf",
+              "META-INF/LICENSE.md",
+              "META-INF/AL2.0",
+              "META-INF/LGPL2.1",
+              "META-INF/INDEX.LIST",
+              "about_files/LICENSE-2.0.txt",
+              "plugin.xml",
+              "plugin.properties",
+              "about.mappings",
+              "about.properties",
+              "about.ini",
+              "modeling32.png",
+          )
+      )
+    }
+  }
+}
+
+private fun LibraryExtension.configureLintAndPackaging() {
+  lint { checkDependencies = true }
+
+  packaging {
+    resources {
+      excludes.addAll(
+          arrayOf(
+              "META-INF/CHANGES",
+              "META-INF/README.md",
+          )
+      )
+      pickFirsts.addAll(
+          arrayOf(
+              "META-INF/eclipse.inf",
+              "META-INF/LICENSE.md",
+              "META-INF/AL2.0",
+              "META-INF/LGPL2.1",
+              "META-INF/INDEX.LIST",
+              "about_files/LICENSE-2.0.txt",
+              "plugin.xml",
+              "plugin.properties",
+              "about.mappings",
+              "about.properties",
+              "about.ini",
+              "modeling32.png",
+          )
+      )
+    }
+  }
+}
+
 private fun Project.configureCoreLibDesugaring(
     baseExtension: BaseExtension,
     coreLibDesugDep: Provider<MinimalExternalModuleDependency>,
@@ -195,4 +236,5 @@ private fun Project.configureCoreLibDesugaring(
   if (coreLibDesugaringEnabled) {
     project.dependencies.add("coreLibraryDesugaring", coreLibDesugDep)
   }
+
 }
