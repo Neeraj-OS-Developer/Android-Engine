@@ -60,7 +60,7 @@ fun Project.configureAndroidModule(coreLibDesugDep: Provider<MinimalExternalModu
     androidJar.copyTo(frameworkStubsJar)
   }
 
-  extensions.getByType(CommonExtension::class.java).run {
+  extensions.getByType(CommonExtension::class.java).apply {
     lint { checkDependencies = true }
 
     packaging {
