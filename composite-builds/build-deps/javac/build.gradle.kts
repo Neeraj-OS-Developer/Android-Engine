@@ -20,14 +20,14 @@ plugins {
     id("java-library")
 }
 
-configurations.all {
-    resolutionStrategy {
-        cacheChangingModulesFor(0, "seconds")
-    }
-}
+// configurations.all {
+    // resolutionStrategy {
+        // cacheChangingModulesFor(0, "seconds")
+    // }
+// }
 
 
 dependencies {
-    api(projects.buildDeps.javaCompiler)
+    api(files("../libs/java-compiler.jar"))
     api(projects.buildDeps.jdkCompiler)
 }
