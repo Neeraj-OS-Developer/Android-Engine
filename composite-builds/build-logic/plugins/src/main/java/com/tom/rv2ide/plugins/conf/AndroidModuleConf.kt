@@ -17,7 +17,6 @@
 
 package com.tom.rv2ide.plugins.conf
 
-import com.android.build.api.dsl.CommonExtension
 import com.android.build.api.variant.AndroidComponentsExtension
 import com.android.build.api.variant.ApplicationAndroidComponentsExtension
 import com.android.build.api.variant.FilterConfiguration
@@ -60,10 +59,10 @@ fun Project.configureAndroidModule(coreLibDesugDep: Provider<MinimalExternalModu
     androidJar.copyTo(frameworkStubsJar)
   }
 
-  extensions.getByType(CommonExtension::class.java).apply {
-    lint { checkDependencies = true }
+  extensions.getByType(BaseExtension::class.java).apply {
+    lintOptions { isCheckDependencies = true }
 
-    packaging {
+    packagingOptions {
       resources {
         excludes.addAll(
             arrayOf(
@@ -89,9 +88,7 @@ fun Project.configureAndroidModule(coreLibDesugDep: Provider<MinimalExternalModu
         )
       }
     }
-  }
 
-  extensions.getByType(BaseExtension::class.java).run {
     compileSdkVersion(BuildConfig.compileSdk)
     buildToolsVersion = BuildConfig.buildToolsVersion
 
@@ -198,5 +195,4 @@ private fun Project.configureCoreLibDesugaring(
   if (coreLibDesugaringEnabled) {
     project.dependencies.add("coreLibraryDesugaring", coreLibDesugDep)
   }
-
 }
