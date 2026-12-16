@@ -33,9 +33,7 @@ subprojects {
       defaultConfig {
         minSdk = 26
         //noinspection ExpiredTargetSdkVersion
-       // targetSdk = 28
-        targetSdk = 34
-
+        targetSdk = 28
       }
 
       compileOptions {
