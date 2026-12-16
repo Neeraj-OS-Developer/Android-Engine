@@ -46,7 +46,7 @@ dependencyResolutionManagement {
 include(
   ":common",
   ":desugaring",
-  ":desugaring-core",
+//  ":desugaring-core",
   ":plugins",
   ":properties-parser"
 )
