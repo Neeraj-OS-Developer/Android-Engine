@@ -1,10 +1,10 @@
-name: Build Android Code Studio
+name: Build Android Engine
 
 on:
   push:
-    branches: 
+    branches:
       - "dev"
-      - "main" 
+      - "main"
       - "indexing"
       - "release/**"
     paths-ignore:
@@ -19,84 +19,232 @@ on:
       - '**.json'
       - 'fastlane/**'
       - '.github/workflows/crowdin_contributors.yml'
-  workflow_dispatch: { }
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Select Build Type'
+        required: true
+        default: 'Release'
+        type: choice
+        options:
+          - Debug
+          - Release
+      version:
+        description: 'Release version'
+        required: true
+        default: 'v1.0.0+gh.r05'
+        type: string
+      version_code:
+        description: 'Version code (empty = major*1000 + revision*10)'
+        required: false
+        default: ''
+        type: string
 
 jobs:
-  build_release_apk:
-    name: Build Debug APK
+  build_android_engine:
+    name: Build Android Engine APK (${{ inputs.build_type || 'Release' }})
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Cancel previous runs
         uses: styfle/cancel-workflow-action@0.12.1
         with:
           access_token: ${{ github.token }}
-      - name: Checkout
+
+      - name: Checkout Android-Engine
         uses: actions/checkout@v4
         with:
           submodules: 'recursive'
           fetch-depth: 0
-      - name: Set up JDK 17
+
+      - name: Configure build metadata
+        run: |
+          SELECTED_TYPE="${{ github.event.inputs.build_type }}"
+          BUILD_TYPE="${SELECTED_TYPE:-Release}"
+          echo "BUILD_TYPE=$BUILD_TYPE" >> "$GITHUB_ENV"
+          echo "BUILD_TYPE_LOWER=$(echo "$BUILD_TYPE" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+
+          INPUT_VERSION="${{ github.event.inputs.version }}"
+          RAW_VERSION="${INPUT_VERSION:-v1.0.0+gh.r05}"
+          CLEAN_VERSION="${RAW_VERSION#v}"
+          echo "VERSION=$RAW_VERSION" >> "$GITHUB_ENV"
+          echo "MAIN_VERSION=${CLEAN_VERSION%%+*}" >> "$GITHUB_ENV"
+          echo "REVISION_NUM=${CLEAN_VERSION##*.r}" >> "$GITHUB_ENV"
+
+          INPUT_VERSION_CODE="${{ github.event.inputs.version_code }}"
+          DEFAULT_CODE=$(( ${CLEAN_VERSION%%.*} * 1000 + 10 * 10#${CLEAN_VERSION##*.r} ))
+          echo "VERSION_CODE=${INPUT_VERSION_CODE:-$DEFAULT_CODE}" >> "$GITHUB_ENV"
+
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
-          distribution: 'adopt'
-      - name: Change Gradle wrapper permissions
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Install Android SDK Platform 37
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --list 2>/dev/null | grep -i "platforms;android-37" || true
+          for pkg in "platforms;android-37.0" "platforms;android-37"; do
+            "$SDKMANAGER" "$pkg" && break
+          done
+          mkdir -p "$SDK_ROOT/platforms"
+          cd "$SDK_ROOT/platforms"
+          ls -la
+          if [ ! -d android-37 ] && [ -d android-37.0 ]; then
+            ln -s android-37.0 android-37
+          fi
+          test -f android-37/android.jar
+
+      - name: Prepare required intermediate directories
+        run: |
+          REPO_DIR="/home/runner/work/Android-Engine/Android-Engine"
+          mkdir -p "$REPO_DIR/core/app/build/intermediates/external_file_lib_dex_archives/debug/desugarDebugFileDependencies"
+          mkdir -p "$REPO_DIR/core/app/build/intermediates/external_file_lib_dex_archives/release/desugarReleaseFileDependencies"
+          mkdir -p "$REPO_DIR/core/app/build/intermediates/l8_art_profile/release/l8DexDesugarLibRelease"
+          mkdir -p "$REPO_DIR/composite-builds/build-logic/desugaring-core"
+          touch "$REPO_DIR/core/app/build/intermediates/l8_art_profile/release/l8DexDesugarLibRelease/baseline-prof.txt"
+
+      - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
-      - name: Restore cache
+
+      - name: Restore Gradle & Maven caches
         uses: actions/cache@v4
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-v2-${{ hashFiles('**/*.gradle*') }}
+            ~/.m2/repository
+          key: ${{ runner.os }}-engine-gradle-m2-${{ hashFiles('**/*.gradle*', '**/libs.versions.toml') }}
           restore-keys: |
+            ${{ runner.os }}-engine-gradle-m2-
             ${{ runner.os }}-gradle-
-      - name: Create local.properties
+
+      - name: Create no-sign Gradle init script
         run: |
-          echo "signing.storeFile=signing/signing-key.jks" >> local.properties
-          echo "signing.storePassword=123456" >> local.properties  
-          echo "signing.keyAlias=AndroidCS" >> local.properties
-          echo "signing.keyPassword=123456" >> local.properties
-      - name: Debug signing setup
+          cat > ~/no-sign.init.gradle << 'EOF'
+          gradle.projectsEvaluated {
+              rootProject.allprojects { p ->
+                  def s = p.extensions.findByName("signing")
+                  if (s != null) {
+                      s.required = false
+                  }
+              }
+          }
+          EOF
+
+      - name: Build and publish sora-editor to Maven Local
         run: |
-          echo "=== Repository structure ==="
-          find . -name "*.jks" -o -name "local.properties" | head -10
-          echo ""
-          echo "=== local.properties content ==="
-          cat local.properties || echo "local.properties not found"
-          echo ""
-          echo "=== SigningDirectory ==="
-          ls -la core/app/signing/ || echo "core/app/signing directory not found"
-      - name: Assemble all APKs
-             
+          rm -rf ~/sora-editor
+          git clone --depth 1 https://github.com/nullij/sora-editor.git ~/sora-editor
+          cd ~/sora-editor
+          VERSIONS_FILE="build-logic/convention/src/main/kotlin/Versions.kt"
+          if [ -f "$VERSIONS_FILE" ]; then
+            sed -i 's/private const val version = "0.24.6"/private const val version = "0.24.7-acs"/' "$VERSIONS_FILE"
+            sed -i 's/const val versionCode = 95/const val versionCode = 96/' "$VERSIONS_FILE"
+            grep -nE 'const val (version|versionCode) =' "$VERSIONS_FILE" || true
+          fi
+          chmod +x ./gradlew
+          ./gradlew :editor:publishToMavenLocal -I ~/no-sign.init.gradle
+          find ~/.m2/repository -name "*.pom" | grep -i editor || true
+
+      - name: Point editor dependency to snapshot
         run: |
-             ./gradlew :core:app:assembleRelease
-                 
-       # ./gradlew clean assemble --rerun-tasks
-       # run: 
-      - name: List APK files (Release)
-        run: ls -la core/app/build/outputs/apk/release/
-      - name: Upload arm64-v8a Release APK
+          for f in $(find . -name "libs.versions.toml" -not -path "*/build/*"); do
+            sed -i 's/^\(editor = \)"0.24.7-acs"/\1"0.24.7-acs-SNAPSHOT"/' "$f"
+            grep -n '^editor = ' "$f" || true
+          done
+
+      - name: Configure signing in local.properties
+        run: |
+          STORE_PASS="${{ secrets.SIGNING_STORE_PASSWORD || secrets.SIGNING_SK_PASSWORD || '123456' }}"
+          KEY_PASS="${{ secrets.SIGNING_KEY_PASSWORD || secrets.SIGNING_SK_PASSWORD || '123456' }}"
+          {
+            echo ""
+            echo "# Signing configuration"
+            echo "signing.storeFile=signing/signing-key.jks"
+            echo "signing.storePassword=$STORE_PASS"
+            echo "signing.keyAlias=AndroidCS"
+            echo "signing.keyPassword=$KEY_PASS"
+          } >> local.properties
+
+      - name: Verify signing and keystore files
+        run: |
+          echo "=== Keystore & local.properties ==="
+          find . -maxdepth 3 -name "*.jks" -o -name "local.properties"
+          echo "=== signing/ directory ==="
+          ls -la signing/ || echo "signing directory not found"
+
+      - name: Assemble Android Engine APK
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD || secrets.SIGNING_SK_PASSWORD || '123456' }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD || secrets.SIGNING_SK_PASSWORD || '123456' }}
+        run: |
+          PROJECT_CONFIG_KT_BASE_VERSION_CODE="$VERSION_CODE" \
+          REVISION_NUM="$REVISION_NUM" \
+          MAIN_VERSION="$MAIN_VERSION" \
+          ./gradlew :core:app:assemble${{ env.BUILD_TYPE }} \
+            -DMAIN_VERSION="$MAIN_VERSION" \
+            -DREVISION_NUM="$REVISION_NUM" \
+            -DANDROID_VERSION_CODE="$VERSION_CODE" \
+            -DPROJECT_CONFIG_KT_BASE_VERSION_CODE="$VERSION_CODE" \
+            -DSIGNING_STORE_PASSWORD="$SIGNING_STORE_PASSWORD" \
+            -DSIGNING_KEY_PASSWORD="$SIGNING_KEY_PASSWORD"
+
+      - name: Rename generated APKs
+        run: |
+          APK_DIR="core/app/build/outputs/apk/${{ env.BUILD_TYPE_LOWER }}"
+          if [ -d "$APK_DIR" ]; then
+            cd "$APK_DIR"
+            for abi in arm64-v8a armeabi-v7a x86_64 universal; do
+              for f in *"$abi"*.apk; do
+                if [ -f "$f" ]; then
+                  mv -f "$f" "android-engine-${abi}-${BUILD_TYPE_LOWER}-${VERSION}.apk"
+                fi
+              done
+            done
+          fi
+
+      - name: List built APKs
+        run: ls -la "core/app/build/outputs/apk/${{ env.BUILD_TYPE_LOWER }}/" || echo "APK output directory not found"
+
+      - name: Upload arm64-v8a APK
         uses: actions/upload-artifact@v4
         with:
-          name: apk-arm64-v8a-release
-          path: core/app/build/outputs/apk/release/*arm64-v8a*.apk
+          name: apk-arm64-v8a-${{ env.BUILD_TYPE_LOWER }}
+          path: core/app/build/outputs/apk/${{ env.BUILD_TYPE_LOWER }}/*arm64-v8a*.apk
         if: always()
-      - name: Upload armeabi-v7a Release APK
+
+      - name: Upload armeabi-v7a APK
         uses: actions/upload-artifact@v4
         with:
-          name: apk-armeabi-v7a-release
-          path: core/app/build/outputs/apk/release/*armeabi-v7a*.apk
+          name: apk-armeabi-v7a-${{ env.BUILD_TYPE_LOWER }}
+          path: core/app/build/outputs/apk/${{ env.BUILD_TYPE_LOWER }}/*armeabi-v7a*.apk
         if: always()
-      - name: Upload x86_64 Release APK
+
+      - name: Upload x86_64 APK
         uses: actions/upload-artifact@v4
         with:
-          name: apk-x86_64-release
-          path: core/app/build/outputs/apk/release/*x86_64*.apk
+          name: apk-x86_64-${{ env.BUILD_TYPE_LOWER }}
+          path: core/app/build/outputs/apk/${{ env.BUILD_TYPE_LOWER }}/*x86_64*.apk
         if: always()
-      - name: Upload universal Release APK
+
+      - name: Upload universal APK
         uses: actions/upload-artifact@v4
         with:
-          name: apk-universal-release
-          path: core/app/build/outputs/apk/release/*universal*.apk
+          name: apk-universal-${{ env.BUILD_TYPE_LOWER }}
+          path: core/app/build/outputs/apk/${{ env.BUILD_TYPE_LOWER }}/*universal*.apk
         if: always()
+
+      - name: Publish GitHub Release
+        if: env.BUILD_TYPE == 'Release'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.VERSION }}
+          name: ${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          fail_on_unmatched_files: true
+          files: core/app/build/outputs/apk/release/android-engine-*.apk
